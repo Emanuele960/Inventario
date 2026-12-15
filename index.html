@@ -215,13 +215,23 @@ function plan(found){
   const nw=[],up=[];let same=0;
   found.forEach(f=>{const ex=m.get(f.codice.toLowerCase());
     if(!ex)nw.push(f);else if(ex.qty!==f.qty)up.push({ex:ex,f:f});else same++});
-  imp={nw:nw,up:up,same:same,tot:found.length};render();
+  const codes=new Set(found.map(f=>f.codice.toLowerCase()));
+  const gone=items.filter(i=>!i.codice||!codes.has(i.codice.toLowerCase()));
+  imp={nw:nw,up:up,same:same,tot:found.length,gone:gone,del:false};render();
 }
 function rImport(a){
   const c=el("div","card");
   c.appendChild(el("div","n","Anteprima importazione"));
   c.appendChild(el("div","c","Voci lette dal PDF: "+imp.tot+". Nuove: "+imp.nw.length+" · quantità cambiate: "+imp.up.length+" · invariate: "+imp.same+"."));
-  c.appendChild(el("div","meta","Le pubblicazioni presenti nell'inventario ma non nel PDF restano come sono. Per le quantità cambiate, il valore attuale diventa «prima»."));
+  c.appendChild(el("div","meta","Il PDF comanda: le quantità vengono aggiornate e le nuove pubblicazioni aggiunte. Per le quantità cambiate, il valore attuale diventa «prima». Le soglie minime restano quelle impostate."));
+  if(imp.gone.length){
+    const lab=el("label",null,"");lab.style.cssText="display:flex;gap:8px;align-items:flex-start;margin-top:12px;color:var(--tx);font-size:.9rem";
+    const cb=document.createElement("input");cb.type="checkbox";cb.style.cssText="width:auto;margin-top:3px";cb.checked=imp.del;cb.onchange=()=>{imp.del=cb.checked};
+    lab.append(cb,el("span",null,"Elimina le "+imp.gone.length+" voci presenti nell'inventario ma non nel PDF (se non spunti, restano come sono)"));
+    c.appendChild(lab);
+    const h=el("div","t","Non presenti nel PDF");h.style.marginTop="8px";c.appendChild(h);
+    imp.gone.forEach(g=>c.appendChild(el("div","chg",(g.codice||"senza codice")+" · "+g.nome+": "+g.qty)));
+  }
   if(imp.up.length){const h=el("div","t","Quantità aggiornate");h.style.marginTop="12px";c.appendChild(h);
     imp.up.forEach(u=>c.appendChild(el("div","chg",u.f.codice+" · "+u.ex.nome+": "+u.ex.qty+" → "+u.f.qty)))}
   if(imp.nw.length){const h=el("div","t","Nuove pubblicazioni");h.style.marginTop="12px";c.appendChild(h);
@@ -230,11 +240,12 @@ function rImport(a){
   const ok=el("button",null,"Conferma importazione"),no=el("button","g","Annulla");
   no.onclick=()=>{imp=null;render()};
   ok.onclick=async()=>{
-    if(!imp.nw.length&&!imp.up.length){imp=null;render();return}
+    if(!imp.nw.length&&!imp.up.length&&!(imp.del&&imp.gone.length)){imp=null;render();return}
     ok.disabled=true;ok.textContent="Importazione in corso…";
     const db=firebase.firestore(),now=Date.now(),ops=[];
     imp.up.forEach(u=>ops.push(b=>b.update(coll.doc(u.ex.id),{prev:u.ex.qty,qty:u.f.qty,updatedAt:now})));
     imp.nw.forEach(n=>ops.push(b=>b.set(coll.doc(n.codice),{tipo:n.tipo,nome:n.nome,codice:n.codice,qty:n.qty,prev:null,min:0,updatedAt:now})));
+    if(imp.del)imp.gone.forEach(g=>ops.push(b=>b.delete(coll.doc(g.id))));
     try{
       for(let k=0;k<ops.length;k+=400){const b=db.batch();ops.slice(k,k+400).forEach(f=>f(b));await b.commit()}
       imp=null;showErr("");render();
