@@ -80,7 +80,7 @@ const isLow=i=>i.qty<i.min;
 function showErr(t){$("err").textContent=t||""}
 function parseRows(pages){
   const NOISE=/(Pubblicazioni per la congregazione|MOVIMENTO MENSILE|Inventari recenti|Articolo|hub\.jw\.org|Pagina \d+ di)/i;
-  const out=[];let cat="Altro";
+  const out=[];out.skipped=[];let cat="Altro";
   pages.forEach(rows=>{
     const blocks=[];let last=null;
     rows.forEach(r=>{if(last==null||last-r.y>20)blocks.push([]);blocks[blocks.length-1].push(r.t);last=r.y});
@@ -88,7 +88,7 @@ function parseRows(pages){
       const all=lines.join(" ").replace(/\s+/g," ").trim();
       if(!all||NOISE.test(all))return;
       const m=all.match(/^\(([^)]+)\)\s*(.*)$/);
-      if(!m){ if(lines.length===1&&!/\d/.test(all))cat=all; return }
+      if(!m){ if(lines.length===1&&!/\d/.test(all))cat=all;else out.skipped.push(all); return }
       const code=m[1].replace(/\s+/g,"");
       let qty=null,body;
       const rest=[];
@@ -96,7 +96,7 @@ function parseRows(pages){
         const n=l.trim().match(/^(\d+)\s+(\d+|Non disponibile)$/);
         if(n&&qty==null&&i>0)qty=parseInt(n[1],10);else rest.push(l)});
       body=rest.join(" ").replace(/\s+/g," ").trim().replace(/^\([^)]+\)\s*/,"");
-      if(qty==null){const k=body.match(/^(.*)\s+(\d+)\s+(\d+|Non disponibile)$/);if(!k)return;body=k[1];qty=parseInt(k[2],10)}
+      if(qty==null){const k=body.match(/^(.*)\s+(\d+)\s+(\d+|Non disponibile)$/);if(!k){out.skipped.push(all);return}body=k[1];qty=parseInt(k[2],10)}
       out.push({tipo:cat,codice:code,nome:body.replace(/\s+([,.;:!?])/g,"$1").replace(/([a-zà-ú]) (ffi|ffl|ff|fi|fl) (?=[a-zà-ú])/gi,"$1$2").replace(/\s*\[Volantino\]$/,"").trim(),qty});
     });
   });
@@ -217,7 +217,7 @@ function plan(found){
     if(!ex)nw.push(f);else if(ex.qty!==f.qty)up.push({ex:ex,f:f});else same++});
   const codes=new Set(found.map(f=>f.codice.toLowerCase()));
   const gone=items.filter(i=>!i.codice||!codes.has(i.codice.toLowerCase()));
-  imp={nw:nw,up:up,same:same,tot:found.length,gone:gone,del:false};render();
+  imp={nw:nw,up:up,same:same,skipped:found.skipped||[],tot:found.length,gone:gone,del:false};render();
 }
 function rImport(a){
   const c=el("div","card");
@@ -232,6 +232,8 @@ function rImport(a){
     const h=el("div","t","Non presenti nel PDF");h.style.marginTop="8px";c.appendChild(h);
     imp.gone.forEach(g=>c.appendChild(el("div","chg",(g.codice||"senza codice")+" · "+g.nome+": "+g.qty)));
   }
+  if(imp.skipped.length){const h=el("div","t","Righe del PDF non riconosciute (non importate)");h.style.cssText="margin-top:12px;color:var(--wa)";c.appendChild(h);
+    imp.skipped.forEach(x=>c.appendChild(el("div","chg",x)))}
   if(imp.up.length){const h=el("div","t","Quantità aggiornate");h.style.marginTop="12px";c.appendChild(h);
     imp.up.forEach(u=>c.appendChild(el("div","chg",u.f.codice+" · "+u.ex.nome+": "+u.ex.qty+" → "+u.f.qty)))}
   if(imp.nw.length){const h=el("div","t","Nuove pubblicazioni");h.style.marginTop="12px";c.appendChild(h);
