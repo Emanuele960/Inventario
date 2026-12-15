@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Inventario pubblicazioni</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--tx:#1f2328;--mu:#6b7280;--bd:#e3e1da;--ac:#2f5d8a;--ac2:#fff;--wa:#b42318;--wb:#fdecea;--ok:#1a7f4b;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17181a;--card:#222426;--tx:#ecedee;--mu:#9aa0a6;--bd:#33363a;--ac:#6ea8e0;--ac2:#10151a;--wa:#ff8a80;--wb:#3a1f1d;--ok:#5bd08f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#17181a;--card:#222426;--tx:#ecedee;--mu:#9aa0a6;--bd:#33363a;--ac:#6ea8e0;--ac2:#10151a;--wa:#ff8a80;--wb:#3a1f1d;--ok:#5bd08f;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:720px;margin:0 auto;padding:16px}
+h1{font-size:1.4rem;margin:0 0 12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.full{grid-column:1/-1}
+label{font-size:.8rem;color:var(--mu);display:block;margin-bottom:2px}
+input{width:100%;padding:10px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit}
+button{padding:10px 14px;border:0;border-radius:8px;background:var(--ac);color:var(--ac2);font:inherit;font-weight:600;cursor:pointer}
+button.g{background:transparent;color:var(--mu);border:1px solid var(--bd);font-weight:500}
+button.d{background:transparent;color:var(--wa);border:1px solid var(--bd)}
+.bar{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.bar input{flex:1}
+.it{border-left:4px solid var(--ok)}
+.it.low{border-left-color:var(--wa);background:var(--wb)}
+.top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.t{font-size:.75rem;color:var(--mu);text-transform:uppercase;letter-spacing:.04em}
+.n{font-weight:700;font-size:1.05rem}
+.c{color:var(--mu);font-size:.9rem}
+.q{display:flex;gap:16px;margin:10px 0;flex-wrap:wrap;align-items:baseline}
+.q b{font-size:1.5rem}
+.q span{color:var(--mu);font-size:.85rem}
+.badge{font-size:.75rem;font-weight:700;color:var(--wa)}
+.row{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+.row>div{flex:1;min-width:90px}
+.meta{font-size:.75rem;color:var(--mu);margin-top:8px}
+#msg{color:var(--mu);text-align:center;padding:20px}
+#alert{background:var(--wb);color:var(--wa);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-weight:600;display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Inventario pubblicazioni</h1>
+<div id="alert"></div>
+
+<div class="card">
+  <div class="grid">
+    <div class="full"><label for="fT">Tipo di pubblicazione</label><input id="fT" list="tipi" placeholder="es. Rivista, Libro, Opuscolo"><datalist id="tipi"></datalist></div>
+    <div class="full"><label for="fN">Pubblicazione</label><input id="fN" placeholder="Titolo"></div>
+    <div><label for="fC">Codice (facoltativo)</label><input id="fC"></div>
+    <div><label for="fQ">Quantità</label><input id="fQ" type="number" inputmode="numeric" min="0" value="0"></div>
+    <div class="full"><label for="fM">Soglia minima</label><input id="fM" type="number" inputmode="numeric" min="0" value="0"></div>
+    <div class="full"><button id="add" style="width:100%">Aggiungi</button></div>
+  </div>
+  <div id="err" class="meta" style="color:var(--wa)"></div>
+</div>
+
+<div class="bar">
+  <input id="s" type="search" placeholder="Cerca per titolo, tipo o codice">
+  <button id="lowBtn" class="g">Sotto soglia</button>
+</div>
+<div id="msg">Caricamento…</div>
+<div style="text-align:center"><button id="seed" style="display:none">Importa elenco iniziale (73 voci)</button></div>
+<div id="list"></div>
+</main>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+let items=[],onlyLow=false,coll=null,loaded=false;
+const $=id=>document.getElementById(id);
+function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e}
+const num=v=>{const n=parseInt(v,10);return isNaN(n)||n<0?null:n};
+const fmt=ts=>ts?new Date(ts).toLocaleString("it-IT",{day:"2-digit",month:"2-digit",year:"2-digit",hour:"2-digit",minute:"2-digit"}):"";
+const isLow=i=>i.qty<i.min;
+function showErr(t){$("err").textContent=t||"";}
+
+function render(){
+  const q=$("s").value.trim().toLowerCase();
+  const low=items.filter(isLow).length;
+  const a=$("alert");
+  a.style.display=low?"block":"none";
+  a.textContent=low?(low===1?"1 pubblicazione sotto la soglia minima":low+" pubblicazioni sotto la soglia minima"):"";
+  $("lowBtn").style.background=onlyLow?"var(--wa)":"";$("lowBtn").style.color=onlyLow?"#fff":"";
+  const dl=$("tipi");dl.textContent="";
+  [...new Set(items.map(i=>i.tipo).filter(Boolean))].sort().forEach(t=>{const o=document.createElement("option");o.value=t;dl.appendChild(o)});
+  const list=items.filter(i=>(!onlyLow||isLow(i))&&(!q||[i.tipo,i.nome,i.codice].some(x=>(x||"").toLowerCase().includes(q))))
+    .sort((x,y)=>(x.tipo||"").localeCompare(y.tipo||"")||(x.nome||"").localeCompare(y.nome||"")||(x.codice||"").localeCompare(y.codice||"","it",{numeric:true}));
+  const box=$("list");box.textContent="";
+  $("msg").style.display=list.length?"none":"block";
+  if(loaded)$("msg").textContent=items.length?"Nessun risultato.":"Nessuna pubblicazione. Aggiungine una sopra.";
+  $("seed").style.display=(loaded&&!items.length)?"inline-block":"none";
+  list.forEach(i=>box.appendChild(card(i)));
+}
+
+function card(i){
+  const c=el("div","card it"+(isLow(i)?" low":""));
+  const top=el("div","top"),l=el("div");
+  l.appendChild(el("div","t",i.tipo||"—"));l.appendChild(el("div","n",i.nome));
+  if(i.codice)l.appendChild(el("div","c","Codice: "+i.codice));
+  top.appendChild(l);if(isLow(i))top.appendChild(el("div","badge","SOTTO SOGLIA"));
+  c.appendChild(top);
+  const q=el("div","q");
+  const now=el("div");now.appendChild(el("b",null,String(i.qty)));now.appendChild(el("span",null," ora"));
+  q.appendChild(now);
+  const pv=el("div");pv.appendChild(el("b",null,i.prev==null?"—":String(i.prev)));pv.appendChild(el("span",null," prima"));
+  pv.firstChild.style.fontSize="1.1rem";pv.firstChild.style.color="var(--mu)";
+  q.appendChild(pv);
+  const mn=el("div");mn.appendChild(el("b",null,String(i.min)));mn.appendChild(el("span",null," minimo"));
+  mn.firstChild.style.fontSize="1.1rem";mn.firstChild.style.color="var(--mu)";
+  q.appendChild(mn);c.appendChild(q);
+
+  const row=el("div","row");
+  const d1=el("div");d1.appendChild(el("label",null,"Nuova quantità"));
+  const qi=el("input");qi.type="number";qi.min="0";qi.inputMode="numeric";qi.value=i.qty;d1.appendChild(qi);
+  const d2=el("div");d2.appendChild(el("label",null,"Soglia minima"));
+  const mi=el("input");mi.type="number";mi.min="0";mi.inputMode="numeric";mi.value=i.min;d2.appendChild(mi);
+  const sv=el("button",null,"Salva");
+  sv.onclick=async()=>{
+    const nq=num(qi.value),nm=num(mi.value);
+    if(nq==null||nm==null){showErr("Inserisci numeri validi (0 o più).");return}
+    const upd={min:nm,updatedAt:Date.now()};
+    if(nq!==i.qty){upd.prev=i.qty;upd.qty=nq}
+    sv.disabled=true;
+    try{await coll.doc(i.id).update(upd);showErr("")}catch(e){showErr("Salvataggio non riuscito: "+(e&&e.code||"errore"))}
+    sv.disabled=false;
+  };
+  row.append(d1,d2,sv);c.appendChild(row);
+
+  const foot=el("div","meta");
+  foot.appendChild(document.createTextNode(i.updatedAt?"Ultimo aggiornamento: "+fmt(i.updatedAt)+"":""));
+  const del=el("button","d","Elimina");del.style.cssText="float:right;padding:4px 10px;font-size:.8rem";
+  let armed=false;
+  del.onclick=async()=>{
+    if(!armed){armed=true;del.textContent="Conferma eliminazione";setTimeout(()=>{armed=false;del.textContent="Elimina"},4000);return}
+    try{await coll.doc(i.id).delete()}catch(e){showErr("Eliminazione non riuscita.")}
+  };
+  foot.appendChild(del);c.appendChild(foot);
+  return c;
+}
+
+$("add").onclick=async()=>{
+  const tipo=$("fT").value.trim(),nome=$("fN").value.trim(),codice=$("fC").value.trim();
+  const qty=num($("fQ").value),min=num($("fM").value);
+  if(!tipo||!nome){showErr("Tipo e pubblicazione sono obbligatori.");return}
+  if(qty==null||min==null){showErr("Quantità e soglia devono essere numeri (0 o più).");return}
+  if(!coll){showErr("Database non disponibile: accedi o chiedi i permessi di modifica.");return}
+  $("add").disabled=true;
+  try{
+    await coll.add({tipo,nome,codice,qty,prev:null,min,updatedAt:Date.now()});
+    $("fN").value="";$("fC").value="";$("fQ").value="0";showErr("");
+  }catch(e){showErr("Non puoi aggiungere: servono i permessi di modifica ("+(e&&e.code||"errore")+").")}
+  $("add").disabled=false;
+};
+$("s").oninput=render;
+$("lowBtn").onclick=()=>{onlyLow=!onlyLow;render()};
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDwnAQDaaxo3XvgLXA05oDAnYoROO8njh0",
+  authDomain: "cartonatrice.firebaseapp.com",
+  projectId: "cartonatrice",
+  storageBucket: "cartonatrice.firebasestorage.app",
+  messagingSenderId: "334934557423",
+  appId: "1:334934557423:web:b9b08623d1bc941fe2d11a",
+  measurementId: "G-JBWJ1YPWCG"
+};
+const SEED={"Bibbie": "nwt|Traduzione del Nuovo Mondo|5;nwtpkt|Traduzione del Nuovo Mondo (tascabile)|2", "Libri": "be|Scuola di Ministero|6;bt|Rendiamo testimonianza|3;cf|“Mio discepolo”|22;ia|Imitiamo|25;jy|Gesù: la via|8;kr|Il Regno di Dio è già una realtà!|21;lfb|Impariamo dalla Bibbia|0;lff|Puoi vivere felice per sempre (libro)|21;od|Organizzati|19;rr|Pura adorazione|8;scl|Versetti utili nella vita di un cristiano|9;sjj|Cantiamo con gioia|1;sjjls|Cantiamo con gioia (formato grande)|0;sjjyls|Cantiamo con gioia — solo testo|1;wcg|Coraggio|3;yp1|I giovani chiedono, volume 1|4;yp2|I giovani chiedono, volume 2|3", "Opuscoli": "hf|Famiglia felice|88;la|Vita soddisfacente|78;lc|Opera di un Creatore?|5;lf|Origine della vita|6;lffi|Puoi vivere felice per sempre (opuscolo)|135;lmd|Ama le persone|103;mb|Bibbia anche per me|1;rj|Ritorna a Geova|8;sp|Spiriti dei morti|22;th|Lettura e insegnamento|2;wfg|Perle di saggezza dal Vangelo|72;ypq|10 domande|12", "Moduli e varie": "jwcd1|Biglietto da visita per jw.org|1283;jwcd4|Biglietto da visita per jw.org|131;jwcd9|Biglietto da visita per corso biblico gratuito|0;jwcd10|Biglietto da visita per corso biblico gratuito|469", "Volantini": "T-fam|Famiglia|1600;T-ftr|Futuro|600;T-god|Dio|2443;T-jss|Gesù|2800;T-kng|Regno di Dio|1550;T-pry|Preghiera|2550;T-rlg|Religione|2550;T-sfr|Sofferenze|1000", "Riviste per il pubblico": "g18.2|Svegliatevi!|28;g18.3|Svegliatevi!|148;g19.1|Svegliatevi!|105;g19.2|Svegliatevi!|415;g19.3|Svegliatevi!|202;g20.1|Svegliatevi!|319;g20.2|Svegliatevi!|367;g20.3|Svegliatevi!|22;g21.1|Svegliatevi!|78;g21.2|Svegliatevi!|2;g21.3|Svegliatevi!|62;g22.1|Svegliatevi!|23;g24.1|Svegliatevi!|99;g25.1|Svegliatevi!|9;g26.1|Svegliatevi!|123;wp18.2|La Torre di Guardia (per il pubblico)|57;wp18.3|La Torre di Guardia (per il pubblico)|11;wp19.1|La Torre di Guardia (per il pubblico)|389;wp19.2|La Torre di Guardia (per il pubblico)|142;wp19.3|La Torre di Guardia (per il pubblico)|367;wp20.1|La Torre di Guardia (per il pubblico)|124;wp20.2|La Torre di Guardia (per il pubblico)|4;wp20.3|La Torre di Guardia (per il pubblico)|81;wp21.2|La Torre di Guardia (per il pubblico)|44;wp21.3|La Torre di Guardia (per il pubblico)|6;wp22.1|La Torre di Guardia (per il pubblico)|252;wp23.1|La Torre di Guardia (per il pubblico)|151;wp24.1|La Torre di Guardia (per il pubblico)|156;wp25.1|La Torre di Guardia (per il pubblico)|24;wp26.1|La Torre di Guardia (per il pubblico)|100"};
+$("seed").onclick=async()=>{
+  const b=firebase.firestore().batch();let n=0;
+  for(const tipo in SEED)SEED[tipo].split(";").forEach(r=>{const[c,nome,q]=r.split("|");
+    b.set(coll.doc(c),{tipo,nome,codice:c,qty:parseInt(q,10),prev:null,min:0,updatedAt:Date.now()});n++});
+  $("seed").disabled=true;
+  try{await b.commit()}catch(e){showErr("Importazione non riuscita: "+(e&&e.code||"errore"));$("seed").disabled=false}
+};
+(function(){
+  if(!firebaseConfig.projectId){$("msg").textContent="Configurazione Firebase mancante: incolla i dati del progetto nel file.";return}
+  try{
+    firebase.initializeApp(firebaseConfig);
+    coll=firebase.firestore().collection("items");
+    coll.onSnapshot(s=>{loaded=true;items=s.docs.map(d=>Object.assign({},d.data(),{id:d.id}));render()},
+      e=>{$("msg").textContent="Impossibile leggere i dati ("+(e&&e.code||"errore")+"). Controlla le regole di Firestore."});
+  }catch(e){$("msg").textContent="Errore di configurazione Firebase."}
+})();
+</script>
+</body>
+</html>
